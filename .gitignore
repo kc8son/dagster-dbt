@@ -1,0 +1,24 @@
+# Credentials — never commit
+.env
+.secrets/
+pgadmin/pgpass
+
+# dbt
+dbt_project/target/
+dbt_project/logs/
+dbt_project/dbt_packages/
+
+# DuckDB local files
+*.duckdb
+*.duckdb.wal
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Dagster
+$DAGSTER_HOME/
+/tmp/dagster_io/

@@ -1,0 +1,253 @@
+# =============================================================================
+# docker-compose.yml
+# Dagster + dbt stack: PostgreSQL, Snowflake, Oracle, MS SQL Server, DuckDB
+#
+# Services:
+#   dagster_postgresql  — Dagster metadata/run storage backend
+#   pgadmin             — pgAdmin 4 full UI (localhost:5050)
+#   dagster_user_code   — Your Dagster + dbt code location (gRPC server)
+#   dagster_webserver   — Dagit UI (localhost:3000)
+#   dagster_daemon      — Schedules, sensors, and run queue processing
+# =============================================================================
+
+version: "3.8"
+
+# ---------------------------------------------------------------------------
+# Shared environment loaded from .env file (see .env.example)
+# ---------------------------------------------------------------------------
+x-dagster-env: &dagster-env
+  DAGSTER_POSTGRES_USER: ${DAGSTER_POSTGRES_USER}
+  DAGSTER_POSTGRES_PASSWORD: ${DAGSTER_POSTGRES_PASSWORD}
+  DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB}
+  DAGSTER_POSTGRES_HOST: dagster_postgresql
+  DAGSTER_POSTGRES_PORT: "5432"
+
+# ---------------------------------------------------------------------------
+# dbt adapter credentials — injected into the user-code container only
+# Add/remove blocks as needed for your targets
+# ---------------------------------------------------------------------------
+x-dbt-env: &dbt-env
+  # --- PostgreSQL ---
+  DBT_PG_HOST: ${DBT_PG_HOST}
+  DBT_PG_PORT: ${DBT_PG_PORT:-5432}
+  DBT_PG_USER: ${DBT_PG_USER}
+  DBT_PG_PASSWORD: ${DBT_PG_PASSWORD}
+  DBT_PG_DATABASE: ${DBT_PG_DATABASE}
+  DBT_PG_SCHEMA: ${DBT_PG_SCHEMA:-public}
+
+  # --- Snowflake ---
+  DBT_SNOWFLAKE_ACCOUNT: ${DBT_SNOWFLAKE_ACCOUNT}
+  DBT_SNOWFLAKE_USER: ${DBT_SNOWFLAKE_USER}
+  DBT_SNOWFLAKE_PASSWORD: ${DBT_SNOWFLAKE_PASSWORD}
+  DBT_SNOWFLAKE_ROLE: ${DBT_SNOWFLAKE_ROLE}
+  DBT_SNOWFLAKE_WAREHOUSE: ${DBT_SNOWFLAKE_WAREHOUSE}
+  DBT_SNOWFLAKE_DATABASE: ${DBT_SNOWFLAKE_DATABASE}
+  DBT_SNOWFLAKE_SCHEMA: ${DBT_SNOWFLAKE_SCHEMA}
+
+  # --- Oracle ---
+  DBT_ORACLE_USER: ${DBT_ORACLE_USER}
+  DBT_ORACLE_PASSWORD: ${DBT_ORACLE_PASSWORD}
+  DBT_ORACLE_PROTOCOL: ${DBT_ORACLE_PROTOCOL:-TCP}
+  DBT_ORACLE_HOST: ${DBT_ORACLE_HOST}
+  DBT_ORACLE_PORT: ${DBT_ORACLE_PORT:-1521}
+  DBT_ORACLE_SERVICE: ${DBT_ORACLE_SERVICE}
+  DBT_ORACLE_DATABASE: ${DBT_ORACLE_DATABASE}
+  DBT_ORACLE_SCHEMA: ${DBT_ORACLE_SCHEMA}
+
+  # --- MS SQL Server ---
+  DBT_MSSQL_SERVER: ${DBT_MSSQL_SERVER}
+  DBT_MSSQL_PORT: ${DBT_MSSQL_PORT:-1433}
+  DBT_MSSQL_USER: ${DBT_MSSQL_USER}
+  DBT_MSSQL_PASSWORD: ${DBT_MSSQL_PASSWORD}
+  DBT_MSSQL_DATABASE: ${DBT_MSSQL_DATABASE}
+  DBT_MSSQL_SCHEMA: ${DBT_MSSQL_SCHEMA:-dbo}
+
+  # --- DuckDB ---
+  # DuckDB is file-based; path is relative to the container's working dir.
+  # Mount a volume below if you want the file to persist across restarts.
+  DBT_DUCKDB_PATH: ${DBT_DUCKDB_PATH:-/opt/dagster/duckdb/local.duckdb}
+
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL — Dagster metadata store (NOT a dbt target, just for Dagster)
+  # ---------------------------------------------------------------------------
+  dagster_postgresql:
+    image: postgres:15-alpine
+    container_name: dagster_postgresql
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DAGSTER_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${DAGSTER_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${DAGSTER_POSTGRES_DB}
+    ports:
+      - "5433:5432"        # Exposed on 5433 to avoid clashing with any local pg
+    volumes:
+      - dagster_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DAGSTER_POSTGRES_USER} -d ${DAGSTER_POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dagster_network
+
+
+  # ---------------------------------------------------------------------------
+  # pgAdmin 4 (full) — PostgreSQL GUI — http://localhost:5050
+  # Login with PGADMIN_DEFAULT_EMAIL / PGADMIN_DEFAULT_PASSWORD from .env
+  # The Dagster PostgreSQL server is pre-registered via servers.json
+  # ---------------------------------------------------------------------------
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+      # Disable the "welcome" tour on first login
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+      PGADMIN_CONFIG_LOGIN_BANNER: "'Dagster Stack — pgAdmin 4'"
+      # Server-mode settings (already the default in the official image)
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+      # Disable master password prompt — credentials come from servers.json
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "5050:80"
+    volumes:
+      # Persist pgAdmin configuration (saved connections, preferences, etc.)
+      - pgadmin_data:/var/lib/pgadmin
+      # Pre-register the Dagster PostgreSQL server so it appears on first login
+      # pgAdmin will import this file automatically on first start
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+      # Optional: pre-load pg_hba and SSL passfile (leave blank if not needed)
+      - ./pgadmin/pgpass:/pgadmin4/pgpass:ro
+    depends_on:
+      dagster_postgresql:
+        condition: service_healthy
+    networks:
+      - dagster_network
+
+
+  # ---------------------------------------------------------------------------
+  # User Code — Dagster code location + dbt project (gRPC server)
+  # This is the only container that needs the heavy DB drivers.
+  # ---------------------------------------------------------------------------
+  dagster_user_code:
+    build:
+      context: .
+      dockerfile: Dockerfile_user_code
+      args:
+        DAGSTER_VERSION: "1.11.5"
+    container_name: dagster_user_code
+    image: dagster_user_code_image
+    restart: unless-stopped
+    environment:
+      <<: [*dagster-env, *dbt-env]
+      # Tell Dagster which image to use when launching Docker run containers
+      DAGSTER_CURRENT_IMAGE: "dagster_user_code_image"
+      # Parse dbt project on load (useful for dev; disable in prod for faster startup)
+      DAGSTER_DBT_PARSE_PROJECT_ON_LOAD: ${DAGSTER_DBT_PARSE_PROJECT_ON_LOAD:-1}
+    volumes:
+      # DuckDB persistent storage (optional — remove if DuckDB is dev-only)
+      - duckdb_data:/opt/dagster/duckdb
+      # Uncomment to mount code for hot-reload during local development:
+      # - ./dagster_project:/opt/dagster/app/dagster_project
+      # - ./dbt_project:/opt/dagster/app/dbt_project
+    depends_on:
+      dagster_postgresql:
+        condition: service_healthy
+    networks:
+      - dagster_network
+
+
+  # ---------------------------------------------------------------------------
+  # Dagster Webserver (Dagit UI) — http://localhost:3000
+  # ---------------------------------------------------------------------------
+  dagster_webserver:
+    build:
+      context: .
+      dockerfile: Dockerfile_dagster
+      args:
+        DAGSTER_VERSION: "1.11.5"
+    container_name: dagster_webserver
+    restart: unless-stopped
+    entrypoint:
+      - dagster-webserver
+      - -h
+      - "0.0.0.0"
+      - -p
+      - "3000"
+      - -w
+      - workspace.yaml
+    ports:
+      - "3000:3000"
+    environment:
+      <<: *dagster-env
+    volumes:
+      - ./workspace.yaml:/opt/dagster/app/workspace.yaml:ro
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      # Mount Docker socket so webserver can terminate runs
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/dagster_io:/tmp/dagster_io
+    depends_on:
+      dagster_postgresql:
+        condition: service_healthy
+      dagster_user_code:
+        condition: service_started
+    networks:
+      - dagster_network
+
+
+  # ---------------------------------------------------------------------------
+  # Dagster Daemon — schedules, sensors, backfills, run queue
+  # Must always be running alongside the webserver in production
+  # ---------------------------------------------------------------------------
+  dagster_daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile_dagster
+      args:
+        DAGSTER_VERSION: "1.11.5"
+    container_name: dagster_daemon
+    restart: unless-stopped
+    entrypoint:
+      - dagster-daemon
+      - run
+    environment:
+      <<: *dagster-env
+    volumes:
+      - ./workspace.yaml:/opt/dagster/app/workspace.yaml:ro
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      # Mount Docker socket so daemon can launch run containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/dagster_io:/tmp/dagster_io
+    depends_on:
+      dagster_postgresql:
+        condition: service_healthy
+      dagster_user_code:
+        condition: service_started
+    networks:
+      - dagster_network
+
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  dagster_pg_data:
+    driver: local
+  pgadmin_data:
+    driver: local
+  duckdb_data:
+    driver: local
+
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  dagster_network:
+    driver: bridge
+    name: dagster_network

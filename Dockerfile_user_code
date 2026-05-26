@@ -1,0 +1,123 @@
+# =============================================================================
+# Dagster + dbt Multi-Adapter User Code Container
+# Adapters: PostgreSQL, Snowflake, Oracle, MS SQL Server, DuckDB
+# =============================================================================
+
+# ---- Stage 1: OS & system dependencies ----
+FROM python:3.11-slim AS base
+
+LABEL maintainer="your-team@example.com"
+LABEL description="Dagster + dbt with PostgreSQL, Snowflake, Oracle, MSSQL, DuckDB adapters"
+
+# Avoid interactive prompts during apt installs
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install shared OS dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    gnupg \
+    apt-transport-https \
+    ca-certificates \
+    unixodbc-dev \
+    gcc \
+    g++ \
+    make \
+    wget \
+    unzip \
+    libaio1 \
+    libpq-dev \
+    git \
+ && rm -rf /var/lib/apt/lists/*
+
+# -----------------------------------------------------------------------------
+# MS SQL Server: Microsoft ODBC Driver 18
+# Required by dbt-sqlserver (uses pyodbc under the hood)
+# -----------------------------------------------------------------------------
+RUN curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor \
+        -o /usr/share/keyrings/microsoft-prod.gpg \
+ && curl -fsSL https://packages.microsoft.com/config/debian/12/prod.list \
+        -o /etc/apt/sources.list.d/mssql-release.list \
+ && apt-get update \
+ && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 \
+ && rm -rf /var/lib/apt/lists/*
+
+# -----------------------------------------------------------------------------
+# Oracle: Instant Client 21.x (Basic Lite)
+# Required by dbt-oracle (uses python-oracledb)
+# Download from Oracle's public CDN — no login required for Basic Lite
+# -----------------------------------------------------------------------------
+RUN wget -q https://download.oracle.com/otn_software/linux/instantclient/2114000/instantclient-basiclite-linux.x64-21.14.0.0.0dbru.zip \
+        -O /tmp/oracle-instantclient.zip \
+ && unzip /tmp/oracle-instantclient.zip -d /opt/oracle \
+ && echo /opt/oracle/instantclient_21_14 > /etc/ld.so.conf.d/oracle-instantclient.conf \
+ && ldconfig \
+ && rm /tmp/oracle-instantclient.zip
+
+ENV LD_LIBRARY_PATH=/opt/oracle/instantclient_21_14:$LD_LIBRARY_PATH
+ENV ORACLE_HOME=/opt/oracle/instantclient_21_14
+
+
+# =============================================================================
+# ---- Stage 2: Python dependencies ----
+# =============================================================================
+FROM base AS python-deps
+
+# Upgrade pip
+RUN pip install --no-cache-dir --upgrade pip
+
+# Pin Dagster version — all dagster-* packages must match
+ARG DAGSTER_VERSION=1.11.5
+
+# Core Dagster packages
+RUN pip install --no-cache-dir \
+    dagster==${DAGSTER_VERSION} \
+    dagster-postgres \
+    dagster-dbt \
+    dagster-snowflake \
+    dagster-duckdb
+
+# dbt core + all adapters (versions should align with dbt-core minor version)
+# dbt-core 1.9.x is the current stable line as of mid-2025
+RUN pip install --no-cache-dir \
+    dbt-core==1.9.* \
+    dbt-postgres==1.9.* \
+    dbt-snowflake==1.9.* \
+    dbt-oracle==1.9.* \
+    dbt-sqlserver==1.9.* \
+    dbt-duckdb==1.9.*
+
+# DuckDB standalone (for use outside dbt too)
+RUN pip install --no-cache-dir duckdb
+
+
+# =============================================================================
+# ---- Stage 3: Final runtime image ----
+# =============================================================================
+FROM python-deps AS runtime
+
+# Dagster home — where dagster.yaml and run storage live inside the container
+ENV DAGSTER_HOME=/opt/dagster/dagster_home
+
+# App directory — where your Dagster/dbt project code lives
+WORKDIR /opt/dagster/app
+
+# Create dagster home directory
+RUN mkdir -p ${DAGSTER_HOME}
+
+# Copy project code into the container
+# Adjust these COPY statements to match your repo structure
+COPY dagster_project/     ./dagster_project/
+COPY dbt_project/         ./dbt_project/
+COPY dagster.yaml         ${DAGSTER_HOME}/dagster.yaml
+COPY workspace.yaml       ./workspace.yaml
+COPY pyproject.toml       ./pyproject.toml
+
+# Prepare dbt manifest (runs dbt deps + dbt parse, generates manifest.json)
+# This must run BEFORE the image is used so Dagster can load dbt assets at startup
+RUN dagster-dbt project prepare-and-package --file dagster_project/project.py
+
+# Expose the gRPC port that Dagster webserver/daemon connect to
+EXPOSE 4000
+
+# Start the Dagster gRPC server for this code location
+CMD ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "-f", "dagster_project/definitions.py"]

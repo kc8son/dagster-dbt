@@ -1,0 +1,90 @@
+# profiles.yml
+# Place this file at dbt_project/profiles.yml (or ~/.dbt/profiles.yml locally)
+#
+# All sensitive values are read from environment variables — never hardcoded.
+# The target name in each profile corresponds to a dbt target you select at
+# run time, e.g.: dbt run --target snowflake
+#
+# In Dagster, you control the target via DbtCliResource(target="snowflake")
+
+# =============================================================================
+# Profile name must match the "profile:" key in your dbt_project.yml
+# =============================================================================
+multi_adapter_project:
+
+  # Default target used when none is specified
+  target: duckdb
+
+  outputs:
+
+    # -------------------------------------------------------------------------
+    # DuckDB — local dev / CI default (no credentials needed)
+    # -------------------------------------------------------------------------
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', '/opt/dagster/duckdb/local.duckdb') }}"
+      threads: 4
+
+    # -------------------------------------------------------------------------
+    # PostgreSQL
+    # -------------------------------------------------------------------------
+    postgres:
+      type: postgres
+      host: "{{ env_var('DBT_PG_HOST') }}"
+      port: "{{ env_var('DBT_PG_PORT', '5432') | int }}"
+      user: "{{ env_var('DBT_PG_USER') }}"
+      password: "{{ env_var('DBT_PG_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_PG_DATABASE') }}"
+      schema: "{{ env_var('DBT_PG_SCHEMA', 'public') }}"
+      threads: 4
+      connect_timeout: 10
+
+    # -------------------------------------------------------------------------
+    # Snowflake
+    # -------------------------------------------------------------------------
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('DBT_SNOWFLAKE_ACCOUNT') }}"
+      user: "{{ env_var('DBT_SNOWFLAKE_USER') }}"
+      password: "{{ env_var('DBT_SNOWFLAKE_PASSWORD') }}"
+      role: "{{ env_var('DBT_SNOWFLAKE_ROLE') }}"
+      warehouse: "{{ env_var('DBT_SNOWFLAKE_WAREHOUSE') }}"
+      database: "{{ env_var('DBT_SNOWFLAKE_DATABASE') }}"
+      schema: "{{ env_var('DBT_SNOWFLAKE_SCHEMA') }}"
+      threads: 8
+      client_session_keep_alive: false
+      query_tag: dagster_dbt
+
+    # -------------------------------------------------------------------------
+    # Oracle
+    # -------------------------------------------------------------------------
+    oracle:
+      type: oracle
+      user: "{{ env_var('DBT_ORACLE_USER') }}"
+      password: "{{ env_var('DBT_ORACLE_PASSWORD') }}"
+      protocol: "{{ env_var('DBT_ORACLE_PROTOCOL', 'TCP') }}"
+      host: "{{ env_var('DBT_ORACLE_HOST') }}"
+      port: "{{ env_var('DBT_ORACLE_PORT', '1521') | int }}"
+      service: "{{ env_var('DBT_ORACLE_SERVICE') }}"
+      database: "{{ env_var('DBT_ORACLE_DATABASE') }}"
+      schema: "{{ env_var('DBT_ORACLE_SCHEMA') }}"
+      threads: 4
+
+    # -------------------------------------------------------------------------
+    # MS SQL Server
+    # -------------------------------------------------------------------------
+    mssql:
+      type: sqlserver
+      driver: "ODBC Driver 18 for SQL Server"
+      server: "{{ env_var('DBT_MSSQL_SERVER') }}"
+      port: "{{ env_var('DBT_MSSQL_PORT', '1433') | int }}"
+      database: "{{ env_var('DBT_MSSQL_DATABASE') }}"
+      schema: "{{ env_var('DBT_MSSQL_SCHEMA', 'dbo') }}"
+      username: "{{ env_var('DBT_MSSQL_USER') }}"
+      password: "{{ env_var('DBT_MSSQL_PASSWORD') }}"
+      authentication: sql
+      encrypt: true
+      trust_cert: false
+      threads: 4
+      login_timeout: 30
+      query_timeout: 0

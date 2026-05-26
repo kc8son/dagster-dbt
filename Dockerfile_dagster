@@ -1,0 +1,27 @@
+# =============================================================================
+# Dagster Infrastructure Image (webserver + daemon)
+# This is a lean image — no dbt adapters, no heavy DB drivers needed here.
+# =============================================================================
+
+FROM python:3.11-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # Required to communicate with Docker daemon (for DockerRunLauncher)
+    docker.io \
+ && rm -rf /var/lib/apt/lists/*
+
+# Pin to the same Dagster version as user-code image
+ARG DAGSTER_VERSION=1.11.5
+
+RUN pip install --no-cache-dir --upgrade pip \
+ && pip install --no-cache-dir \
+    dagster==${DAGSTER_VERSION} \
+    dagster-postgres \
+    dagster-webserver
+
+ENV DAGSTER_HOME=/opt/dagster/dagster_home
+RUN mkdir -p ${DAGSTER_HOME}
+
+WORKDIR /opt/dagster/app

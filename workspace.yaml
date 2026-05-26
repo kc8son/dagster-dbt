@@ -1,0 +1,9 @@
+# workspace.yaml
+# Tells the Dagster webserver and daemon where to find your code location.
+# The host/port matches the dagster_user_code service in docker-compose.yml.
+
+load_from:
+  - grpc_server:
+      host: dagster_user_code
+      port: 4000
+      location_name: "dagster_dbt_multi_adapter"

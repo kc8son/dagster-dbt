@@ -1,0 +1,129 @@
+# dagster.yaml
+# Dagster instance configuration.
+# Place this file at the path referenced by DAGSTER_HOME inside containers.
+# In docker-compose.yml it is mounted to /opt/dagster/dagster_home/dagster.yaml
+
+# ---------------------------------------------------------------------------
+# Run storage — PostgreSQL
+# ---------------------------------------------------------------------------
+run_storage:
+  module: dagster_postgres.run_storage
+  class: PostgresRunStorage
+  config:
+    postgres_db:
+      username:
+        env: DAGSTER_POSTGRES_USER
+      password:
+        env: DAGSTER_POSTGRES_PASSWORD
+      hostname:
+        env: DAGSTER_POSTGRES_HOST
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+      port:
+        env: DAGSTER_POSTGRES_PORT
+
+# ---------------------------------------------------------------------------
+# Event log storage — PostgreSQL
+# ---------------------------------------------------------------------------
+event_log_storage:
+  module: dagster_postgres.event_log
+  class: PostgresEventLogStorage
+  config:
+    postgres_db:
+      username:
+        env: DAGSTER_POSTGRES_USER
+      password:
+        env: DAGSTER_POSTGRES_PASSWORD
+      hostname:
+        env: DAGSTER_POSTGRES_HOST
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+      port:
+        env: DAGSTER_POSTGRES_PORT
+
+# ---------------------------------------------------------------------------
+# Schedule storage — PostgreSQL
+# ---------------------------------------------------------------------------
+schedule_storage:
+  module: dagster_postgres.schedule_storage
+  class: PostgresScheduleStorage
+  config:
+    postgres_db:
+      username:
+        env: DAGSTER_POSTGRES_USER
+      password:
+        env: DAGSTER_POSTGRES_PASSWORD
+      hostname:
+        env: DAGSTER_POSTGRES_HOST
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+      port:
+        env: DAGSTER_POSTGRES_PORT
+
+# ---------------------------------------------------------------------------
+# Run launcher — Docker
+# Launches each Dagster run in a fresh container using the user-code image.
+# ---------------------------------------------------------------------------
+run_launcher:
+  module: dagster_docker
+  class: DockerRunLauncher
+  config:
+    image: dagster_user_code_image
+    env_vars:
+      - DAGSTER_POSTGRES_USER
+      - DAGSTER_POSTGRES_PASSWORD
+      - DAGSTER_POSTGRES_DB
+      - DAGSTER_POSTGRES_HOST
+      - DAGSTER_POSTGRES_PORT
+      - DBT_PG_HOST
+      - DBT_PG_PORT
+      - DBT_PG_USER
+      - DBT_PG_PASSWORD
+      - DBT_PG_DATABASE
+      - DBT_PG_SCHEMA
+      - DBT_SNOWFLAKE_ACCOUNT
+      - DBT_SNOWFLAKE_USER
+      - DBT_SNOWFLAKE_PASSWORD
+      - DBT_SNOWFLAKE_ROLE
+      - DBT_SNOWFLAKE_WAREHOUSE
+      - DBT_SNOWFLAKE_DATABASE
+      - DBT_SNOWFLAKE_SCHEMA
+      - DBT_ORACLE_USER
+      - DBT_ORACLE_PASSWORD
+      - DBT_ORACLE_HOST
+      - DBT_ORACLE_PORT
+      - DBT_ORACLE_SERVICE
+      - DBT_ORACLE_DATABASE
+      - DBT_ORACLE_SCHEMA
+      - DBT_MSSQL_SERVER
+      - DBT_MSSQL_PORT
+      - DBT_MSSQL_USER
+      - DBT_MSSQL_PASSWORD
+      - DBT_MSSQL_DATABASE
+      - DBT_MSSQL_SCHEMA
+      - DBT_DUCKDB_PATH
+    networks:
+      - dagster_network
+    container_kwargs:
+      volumes:
+        - /tmp/dagster_io:/tmp/dagster_io
+        - duckdb_data:/opt/dagster/duckdb
+
+# ---------------------------------------------------------------------------
+# Compute log manager — local filesystem
+# Captures stdout/stderr from runs and displays in Dagit
+# ---------------------------------------------------------------------------
+compute_logs:
+  module: dagster.core.storage.local_compute_log_manager
+  class: LocalComputeLogManager
+  config:
+    base_dir: /tmp/dagster_io/compute_logs
+
+# ---------------------------------------------------------------------------
+# Local artifact storage — shared tmp volume
+# ---------------------------------------------------------------------------
+local_artifact_storage:
+  module: dagster.core.storage.root
+  class: LocalArtifactStorage
+  config:
+    base_dir: /tmp/dagster_io
